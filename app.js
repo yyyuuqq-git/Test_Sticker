@@ -2,57 +2,202 @@
 // 스티치 칭찬나라 JavaScript 핵심 기능 제어
 // ==========================================
 
-// 1. Supabase 연동 정보 설정
-// TODO: Supabase 연동 시 아래 두 값을 채워주세요. 비어있으면 자동으로 로컬 모드로 부드럽게 작동합니다.
-const SUPABASE_URL = "https://uewhzfktonpasqjnlzhm.supabase.co";
-const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVld2h6Zmt0b25wYXNxam5semhtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4ODkxNTEsImV4cCI6MjA5OTQ2NTE1MX0.-o54WOhjWM6eV-ZI6u3_fiFLh9JyqhVMdtTqVkNtp0I";
+// 1. 런타임 환경 분리 및 Supabase 연동 설정 (운영 DB 하드코딩 원천 제거)
+const APP_NAMESPACE = "test";
+const APP_STORAGE_PREFIX = "test_";
+const PROTECTED_PRODUCTION_REFS = Object.freeze(["uewhzfktonpasqjnlzhm"]);
+
+function getAppStorage(key, fallback = null) {
+    try {
+        const val = localStorage.getItem(APP_STORAGE_PREFIX + key);
+        return val !== null ? val : fallback;
+    } catch (e) {
+        console.warn("getAppStorage error:", e);
+        return fallback;
+    }
+}
+
+function setAppStorage(key, val) {
+    try {
+        localStorage.setItem(APP_STORAGE_PREFIX + key, String(val));
+    } catch (e) {
+        console.warn("setAppStorage error:", e);
+    }
+}
+
+function removeAppStorage(key) {
+    try {
+        localStorage.removeItem(APP_STORAGE_PREFIX + key);
+    } catch (e) {
+        console.warn("removeAppStorage error:", e);
+    }
+}
+
+function getEditorSessionToken(boardId) {
+    if (!boardId) return null;
+    try {
+        const key = `${APP_STORAGE_PREFIX}editor_token_${String(boardId).trim().toUpperCase()}`;
+        return (typeof sessionStorage !== "undefined" && sessionStorage.getItem(key)) || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function setEditorSessionToken(boardId, token) {
+    if (!boardId) return;
+    try {
+        const key = `${APP_STORAGE_PREFIX}editor_token_${String(boardId).trim().toUpperCase()}`;
+        if (typeof sessionStorage !== "undefined") {
+            if (token) {
+                sessionStorage.setItem(key, String(token));
+            } else {
+                sessionStorage.removeItem(key);
+            }
+        }
+    } catch (e) {}
+}
+
+function loadRuntimeConfig() {
+    const raw = (typeof window !== "undefined" && window.__PRAISE_STICKER_CONFIG__) || {};
+    const environment = String(raw.environment || "local").trim().toLowerCase();
+    const supabaseUrl = String(raw.supabaseUrl || "").trim();
+    const supabasePublishableKey = String(raw.supabasePublishableKey || "").trim();
+
+    if (environment === "production") {
+        console.error("[Isolation Guard] Test_Sticker 앱은 production 모드로 실행할 수 없습니다. 로컬 모드로 격리합니다.");
+        return { environment: "local", supabaseUrl: "", supabasePublishableKey: "" };
+    }
+
+    for (const prodRef of PROTECTED_PRODUCTION_REFS) {
+        if (supabaseUrl.toLowerCase().includes(prodRef)) {
+            console.error(`[Isolation Guard] 운영 Supabase 프로젝트(${prodRef}) 연결 시도가 차단되었습니다. 로컬 모드로 전환합니다.`);
+            return { environment: "local", supabaseUrl: "", supabasePublishableKey: "" };
+        }
+    }
+
+    if (supabasePublishableKey.startsWith("sb_secret_") || supabasePublishableKey.includes("service_role")) {
+        console.error("[Security Guard] 브라우저 설정에 service_role 또는 secret 키를 사용할 수 없습니다. 로컬 모드로 전환합니다.");
+        return { environment: "local", supabaseUrl: "", supabasePublishableKey: "" };
+    }
+
+    return { environment, supabaseUrl, supabasePublishableKey };
+}
+
+const RUNTIME_CONFIG = loadRuntimeConfig();
+const SUPABASE_URL = RUNTIME_CONFIG.supabaseUrl;
+const SUPABASE_ANON_KEY = RUNTIME_CONFIG.supabasePublishableKey;
 
 let supabaseClient = null;
-let isLocalMode = !SUPABASE_URL || !SUPABASE_ANON_KEY;
+let isLocalMode = RUNTIME_CONFIG.environment === "local" || !SUPABASE_URL || !SUPABASE_ANON_KEY;
+
+// 테스트 프로젝트 전용 보드 판별 (엄격한 3단계 양의 화이트리스트: 기본값 return false)
+function isTestProjectBoard(b) {
+    if (!b) return false;
+    const idStr = String(typeof b === "string" ? b : (b.id || "")).trim().toUpperCase();
+    const titleStr = String(typeof b === "object" && b && b.title ? b.title : "").trim().toUpperCase();
+
+    if (!idStr || idStr.length > 64) return false;
+
+    // 1단계 (배제): 모든 실사용자 운영 보드 접두사, 전용 ID 및 타 앱 키워드 즉각 차단
+    if (
+        idStr === "0427" ||
+        idStr === "1" ||
+        idStr === "DEFAULT" ||
+        idStr === "TEST-COSMIC-BOARD" ||
+        idStr.startsWith("BON_WOOK") ||
+        idStr.startsWith("MOON") ||
+        idStr.startsWith("LUNAR") ||
+        idStr.includes("COSMIC") ||
+        idStr.startsWith("CAT") ||
+        idStr.includes("KITTY") ||
+        idStr.includes("MEOW") ||
+        idStr.startsWith("GUN") ||
+        idStr.startsWith("CHAEDO") ||
+        idStr.includes("VEGE") ||
+        idStr.startsWith("FISH") ||
+        idStr.startsWith("TEST-BOARD")
+    ) {
+        return false;
+    }
+
+    const forbiddenTitleKeywords = [
+        "고양이", "야옹", "수산시장", "물고기", "생선", "어시장", "양건",
+        "채소", "야채", "당근", "채건", "달", "우주", "별", "스티치",
+        "욱이", "째욱", "업보", "건이"
+    ];
+    for (const kw of forbiddenTitleKeywords) {
+        if (titleStr.includes(kw)) return false;
+    }
+
+    // 2단계 (화이트리스트): Rule 1 (`TEST_BOARD_1`, `TEST_BOARD_2`, ... 자연수, 0-padding 금지)
+    if (/^TEST_BOARD_[1-9][0-9]*$/.test(idStr)) {
+        return true;
+    }
+
+    // 3단계 (기본 폴백): 일치하지 않는 모든 보드 100% 차단
+    return false;
+}
+const isCatBoard = isTestProjectBoard;
+
+function normalizeTestBoardCode(rawCode) {
+    let cleaned = String(rawCode || "").trim().toUpperCase();
+    if (!cleaned) return "";
+    if (/^[1-9][0-9]*$/.test(cleaned)) {
+        return `TEST_BOARD_${cleaned}`;
+    }
+    if (!cleaned.startsWith("TEST_BOARD_") && !/^(BON_WOOK|MOON|LUNAR|CAT|KITTY|MEOW|GUN|CHAEDO|VEGE|FISH|0427)/.test(cleaned)) {
+        const suffixMatch = cleaned.replace(/^TEST[-_]?BOARD[-_]?/i, "");
+        if (/^[1-9][0-9]*$/.test(suffixMatch)) {
+            return `TEST_BOARD_${parseInt(suffixMatch, 10)}`;
+        }
+    }
+    return cleaned;
+}
+
+let initialBoardId = getAppStorage("current_board_id");
+if (!initialBoardId || !isTestProjectBoard(initialBoardId)) {
+    initialBoardId = "TEST_BOARD_1";
+    setAppStorage("current_board_id", initialBoardId);
+}
+let currentBoardId = initialBoardId || "TEST_BOARD_1";
+let currentBoard = null;
+let currentStickers = [];
+let isEditorMode = getAppStorage("is_editor") === "true";
+let deleteTargetIndex = null;
+let deleteTargetBoardId = null;
+let memoTargetIndex = null;
+let editTargetIndex = null;
 
 if (!isLocalMode) {
     try {
         if (!window.supabase) {
             throw new Error("Supabase CDN 라이브러리가 로드되지 않았습니다.");
         }
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-        console.log("Supabase 연동이 정상 활성화되었습니다.");
+        const baseFetch = window.fetch.bind(window);
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+            global: {
+                headers: {
+                    "x-app-namespace": APP_NAMESPACE
+                },
+                fetch: (url, options = {}) => {
+                    const headers = new Headers(options.headers || {});
+                    headers.set("x-app-namespace", APP_NAMESPACE);
+                    const activeToken = getEditorSessionToken(currentBoardId);
+                    if (activeToken && !headers.has("x-editor-token")) {
+                        headers.set("x-editor-token", activeToken);
+                    }
+                    return baseFetch(url, { ...options, headers });
+                }
+            }
+        });
+        console.log(`Supabase 테스트 전용 연동이 활성화되었습니다 (namespace=${APP_NAMESPACE}).`);
     } catch (e) {
-        console.error("Supabase 초기화 실패. 로컬 모드로 전환합니다.", e);
+        console.error("Supabase 초기화 실패. 안전한 로컬 모드로 전환합니다.", e);
         isLocalMode = true;
     }
 } else {
-    console.log("Supabase 설정이 비어있어 '로컬 모드(기기 브라우저 저장)'로 구동됩니다.");
+    console.log("안전한 '로컬 모드(기기 브라우저 격리 저장)'로 구동됩니다.");
 }
-
-// 테스트 프로젝트 전용 보드 판별 (Rule 1 & Rule 2 준수: 라이브 실사용자 보드 100% 제외 - 프라이버시 보호)
-function isTestProjectBoard(b) {
-    if (!b) return false;
-    const idStr = String(typeof b === 'string' ? b : (b.id || "")).toUpperCase();
-    const titleStr = String(typeof b === 'object' && b.title ? b.title : "").toUpperCase();
-    
-    // 실제 생산용 라이브 보드 배제 (달, 수산시장, 채소, 고양이)
-    if (idStr === "CAT-BOARD" || idStr === "CAT" || idStr === "KITTY" || titleStr.includes("고양이") || titleStr.includes("야옹")) return false;
-    if (idStr.startsWith("FISH") || idStr.includes("FISH") || titleStr.includes("수산시장") || titleStr.includes("물고기") || titleStr.includes("생선")) return false;
-    if (idStr.startsWith("CHAEDO") || idStr.includes("VEGE") || idStr.includes("VEGETABLE") || titleStr.includes("채소") || titleStr.includes("야채") || titleStr.includes("당근") || titleStr.includes("채건")) return false;
-    if (idStr === "TEST-COSMIC-BOARD" || idStr.startsWith("BON_WOOK") || idStr === "0427" || idStr === "1" || idStr.startsWith("MOON") || idStr.includes("COSMIC") || idStr.includes("LUNAR") || titleStr.includes("달") || titleStr.includes("우주") || titleStr.includes("별") || titleStr.includes("업보") || titleStr.includes("스티치") || titleStr.includes("욱이")) return false;
-    return true;
-}
-const isCatBoard = isTestProjectBoard;
-
-let initialBoardId = localStorage.getItem("current_board_id");
-if (!initialBoardId || initialBoardId === "CAT-BOARD" || initialBoardId === "TEST-COSMIC-BOARD" || !isTestProjectBoard(initialBoardId)) {
-    initialBoardId = "TEST_BOARD_1";
-    localStorage.setItem("current_board_id", initialBoardId);
-}
-let currentBoardId = initialBoardId || "TEST_BOARD_1";
-let currentBoard = null;
-let currentStickers = [];
-let isEditorMode = localStorage.getItem("is_editor") === "true";
-let deleteTargetIndex = null;
-let deleteTargetBoardId = null;
-let memoTargetIndex = null;
-let editTargetIndex = null;
 
 // 기본 보드 정보가 설정되지 않은 경우 신규 생성을 유도합니다.
 
@@ -176,12 +321,14 @@ const btnSettings = document.getElementById("btn-settings");
 // 4. 데이터베이스 / 로컬스토리지 통신 매핑 API
 // ==========================================
 
-// 보드 불러오기
+// 보드 불러오기 (Universal Rule 4: 단일 조회 화이트리스트 가드 필수)
 async function apiGetBoard(boardId) {
+    if (!isTestProjectBoard(boardId)) return null;
     if (isLocalMode || !supabaseClient) {
-        const localData = localStorage.getItem(`board_${boardId}`);
+        const localData = getAppStorage(`board_${boardId}`);
         if (localData) {
-            return JSON.parse(localData);
+            const parsed = JSON.parse(localData);
+            return isTestProjectBoard(parsed) ? parsed : null;
         }
         return null;
     } else {
@@ -190,6 +337,7 @@ async function apiGetBoard(boardId) {
                 .from("praise_boards")
                 .select("*")
                 .eq("id", boardId)
+                .eq("app_namespace", APP_NAMESPACE)
                 .maybeSingle();
 
             const timeoutPromise = new Promise((_, reject) =>
@@ -198,101 +346,135 @@ async function apiGetBoard(boardId) {
 
             const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
             if (error) throw error;
-            if (data) {
-                // 로컬 캐시 업데이트
-                localStorage.setItem(`board_${boardId}`, JSON.stringify(data));
+            if (data && isTestProjectBoard(data)) {
+                setAppStorage(`board_${boardId}`, JSON.stringify(data));
                 return data;
             }
             return null;
         } catch (e) {
             console.error("보드 조회 중 서버 에러 발생, 캐시를 반환합니다.", e);
-            const cached = localStorage.getItem(`board_${boardId}`);
-            if (cached) return JSON.parse(cached);
+            const cached = getAppStorage(`board_${boardId}`);
+            if (cached) {
+                const parsed = JSON.parse(cached);
+                return isTestProjectBoard(parsed) ? parsed : null;
+            }
+            return null;
         }
     }
 }
 
-// 모든 고양이 보드 가져오기
-async function apiGetAllBoards() {
-    if (isLocalMode || !supabaseClient) {
-        return getRegisteredBoards();
-    } else {
-        try {
-            const fetchPromise = supabaseClient
-                .from("praise_boards")
-                .select("*");
-
-            const timeoutPromise = new Promise((_, reject) =>
-                setTimeout(() => reject(new Error("Supabase timeout")), 3500)
-            );
-
-            const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
-            if (error) throw error;
-            const catBoards = (data || []).filter(b => isCatBoard(b));
-            return catBoards;
-        } catch (e) {
-            console.error("전체 보드 목록 조회 중 서버 에러 발생, 캐시를 반환합니다.", e);
-            return getRegisteredBoards();
-        }
-    }
-}
-
-// 보드 생성 또는 수정
+// 보드 생성 또는 수정 (평문 PIN을 public.praise_boards에 저장하지 않고 전용 RPC/토큰 사용)
 async function apiCreateBoard(board) {
+    if (!board || !isTestProjectBoard(board)) return false;
+
+    const sanitizedLocalBoard = {
+        id: board.id,
+        app_namespace: APP_NAMESPACE,
+        title: board.title,
+        app_title: board.app_title || "",
+        target_count: board.target_count || 30,
+        reward_text: board.reward_text || "",
+        theme_color: (board.theme_color || getAppStorage(`board_theme_color_${board.id}`) || "#EC4899").toUpperCase(),
+        reader_role_name: board.reader_role_name || "여자친구 모드 (조회 전용)",
+        editor_role_name: board.editor_role_name || "남자친구 모드 (부착 가능)",
+        created_at: board.created_at || new Date().toISOString()
+    };
+
+    if (board.editor_pin) {
+        setAppStorage(`board_pin_${board.id}`, board.editor_pin);
+    }
+
     if (isLocalMode || !supabaseClient) {
-        localStorage.setItem(`board_${board.id}`, JSON.stringify(board));
+        setAppStorage(`board_${board.id}`, JSON.stringify(sanitizedLocalBoard));
         return true;
     } else {
         try {
-            const dbBoard = {
-                id: board.id,
-                title: board.title,
-                target_count: board.target_count || 30,
-                reward_text: board.reward_text || "",
-                editor_pin: board.editor_pin || "1234",
-                reader_role_name: board.reader_role_name || "여자친구 모드 (조회 전용)",
-                editor_role_name: board.editor_role_name || "남자친구 모드 (부착 가능)"
-            };
-            if (board.created_at) {
-                dbBoard.created_at = board.created_at;
+            const existingRemote = await supabaseClient
+                .from("praise_boards")
+                .select("id")
+                .eq("id", board.id)
+                .eq("app_namespace", APP_NAMESPACE)
+                .maybeSingle();
+
+            if (!existingRemote.data) {
+                const { data: createdPayload, error: rpcError } = await supabaseClient.rpc(
+                    "create_board_with_pin",
+                    {
+                        p_board_id: sanitizedLocalBoard.id,
+                        p_title: sanitizedLocalBoard.title,
+                        p_pin: board.editor_pin || getAppStorage(`board_pin_${board.id}`) || "1234",
+                        p_target_count: sanitizedLocalBoard.target_count,
+                        p_reward_text: sanitizedLocalBoard.reward_text,
+                        p_theme_color: sanitizedLocalBoard.theme_color,
+                        p_reader_role_name: sanitizedLocalBoard.reader_role_name,
+                        p_editor_role_name: sanitizedLocalBoard.editor_role_name
+                    }
+                );
+                if (rpcError) throw rpcError;
+                if (createdPayload && createdPayload.editor_token) {
+                    setEditorSessionToken(sanitizedLocalBoard.id, createdPayload.editor_token);
+                }
+            } else {
+                const { error: updateError } = await supabaseClient
+                    .from("praise_boards")
+                    .update({
+                        title: sanitizedLocalBoard.title,
+                        app_title: sanitizedLocalBoard.app_title || null,
+                        target_count: sanitizedLocalBoard.target_count,
+                        reward_text: sanitizedLocalBoard.reward_text,
+                        theme_color: sanitizedLocalBoard.theme_color,
+                        reader_role_name: sanitizedLocalBoard.reader_role_name,
+                        editor_role_name: sanitizedLocalBoard.editor_role_name
+                    })
+                    .eq("id", sanitizedLocalBoard.id)
+                    .eq("app_namespace", APP_NAMESPACE);
+                if (updateError) throw updateError;
             }
 
-            const { error } = await supabaseClient
-                .from("praise_boards")
-                .upsert(dbBoard);
-            if (error) {
-                console.warn("Supabase 칭찬판 저장 중 에러가 발생하여 로컬 브라우저 캐시에 우선 저장합니다.", error);
-                localStorage.setItem(`board_${board.id}`, JSON.stringify(board));
-                return true;
-            }
-            localStorage.setItem(`board_${board.id}`, JSON.stringify(board));
+            setAppStorage(`board_${board.id}`, JSON.stringify(sanitizedLocalBoard));
             return true;
         } catch (e) {
             console.error("보드 생성/수정 실패", e);
-            // 캐시 보존 fallback
-            localStorage.setItem(`board_${board.id}`, JSON.stringify(board));
+            setAppStorage(`board_${board.id}`, JSON.stringify(sanitizedLocalBoard));
             return true;
         }
     }
 }
 
-// 보드 및 스티커 데이터베이스/로컬 캐시 완전 삭제
+// 보드 및 스티커 데이터베이스/로컬 캐시 완전 삭제 (2단계 일회용 확인 토큰 배리어 적용)
 async function apiDeleteBoard(boardId) {
-    // 1. 로컬 캐시 삭제
-    localStorage.removeItem(`board_${boardId}`);
-    localStorage.removeItem(`stickers_${boardId}`);
-    localStorage.removeItem(`is_editor_${boardId}`);
+    if (!isTestProjectBoard(boardId)) return false;
+
+    removeAppStorage(`board_${boardId}`);
+    removeAppStorage(`stickers_${boardId}`);
+    removeAppStorage(`board_pin_${boardId}`);
+    removeAppStorage(`board_theme_color_${boardId}`);
+    removeAppStorage(`app_title_${boardId}`);
 
     if (isLocalMode || !supabaseClient) {
+        setEditorSessionToken(boardId, null);
         return true;
     } else {
         try {
-            // 2. Supabase DB 삭제 (ON DELETE CASCADE로 인해 스티커 데이터도 함께 삭제됨)
-            const { error } = await supabaseClient
-                .from("praise_boards")
-                .delete()
-                .eq("id", boardId);
-            if (error) throw error;
+            const activeToken = getEditorSessionToken(boardId);
+            const { data: confirmGrant, error: issueError } = await supabaseClient.rpc(
+                "issue_board_delete_confirmation",
+                {
+                    p_board_id: boardId,
+                    p_editor_token: activeToken
+                }
+            );
+            if (issueError) throw issueError;
+
+            const { error: deleteError } = await supabaseClient.rpc(
+                "delete_board_confirmed",
+                {
+                    p_board_id: boardId,
+                    p_confirm_token: confirmGrant.confirm_token
+                }
+            );
+            if (deleteError) throw deleteError;
+            setEditorSessionToken(boardId, null);
             return true;
         } catch (e) {
             console.error("보드 삭제 실패", e);
@@ -303,15 +485,17 @@ async function apiDeleteBoard(boardId) {
 
 // 부착된 스티커 목록 가져오기
 async function apiGetStickers(boardId) {
+    if (!isTestProjectBoard(boardId)) return [];
     if (isLocalMode || !supabaseClient) {
-        const localData = localStorage.getItem(`stickers_${boardId}`);
+        const localData = getAppStorage(`stickers_${boardId}`);
         return localData ? JSON.parse(localData) : [];
     } else {
         try {
             const fetchPromise = supabaseClient
                 .from("praise_stickers")
                 .select("*")
-                .eq("board_id", boardId);
+                .eq("board_id", boardId)
+                .order("sticker_index", { ascending: true });
 
             const timeoutPromise = new Promise((_, reject) =>
                 setTimeout(() => reject(new Error("Supabase timeout")), 3500)
@@ -319,11 +503,11 @@ async function apiGetStickers(boardId) {
 
             const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
             if (error) throw error;
-            localStorage.setItem(`stickers_${boardId}`, JSON.stringify(data));
-            return data;
+            setAppStorage(`stickers_${boardId}`, JSON.stringify(data || []));
+            return data || [];
         } catch (e) {
             console.error("스티커 리스트 조회 중 서버 에러 발생, 캐시를 반환합니다.", e);
-            const cached = localStorage.getItem(`stickers_${boardId}`);
+            const cached = getAppStorage(`stickers_${boardId}`);
             return cached ? JSON.parse(cached) : [];
         }
     }
@@ -331,32 +515,36 @@ async function apiGetStickers(boardId) {
 
 // 스티커 부착
 async function apiAddSticker(boardId, index, memo) {
+    if (!isTestProjectBoard(boardId)) return false;
     const nowISO = new Date().toISOString();
+    const parsedMeta = parseStickerMemo(memo);
+    const stickerType = (parsedMeta.type !== null && parsedMeta.type >= 0 && parsedMeta.type <= 19) ? parsedMeta.type : 0;
     let result = false;
     if (isLocalMode || !supabaseClient) {
         const current = await apiGetStickers(boardId);
         if (!current.some(s => s.sticker_index === index)) {
-            current.push({ 
-                board_id: boardId, 
-                sticker_index: index, 
+            current.push({
+                board_id: boardId,
+                sticker_index: index,
+                sticker_type: stickerType,
                 memo: memo,
                 created_at: nowISO,
                 updated_at: nowISO
             });
-            localStorage.setItem(`stickers_${boardId}`, JSON.stringify(current));
+            setAppStorage(`stickers_${boardId}`, JSON.stringify(current));
         }
         result = true;
     } else {
         try {
             const { error } = await supabaseClient
                 .from("praise_stickers")
-                .insert({ 
-                    board_id: boardId, 
-                    sticker_index: index, 
+                .upsert({
+                    board_id: boardId,
+                    sticker_index: index,
+                    sticker_type: stickerType,
                     memo: memo,
-                    created_at: nowISO,
                     updated_at: nowISO
-                });
+                }, { onConflict: "board_id,sticker_index" });
             if (error) throw error;
             result = true;
         } catch (e) {
@@ -406,6 +594,7 @@ async function apiAddSticker(boardId, index, memo) {
 
 // 스티커 메모 수정
 async function apiUpdateStickerMemo(boardId, index, memo) {
+    if (!isTestProjectBoard(boardId)) return false;
     const nowISO = new Date().toISOString();
     if (isLocalMode || !supabaseClient) {
         const current = await apiGetStickers(boardId);
@@ -413,16 +602,16 @@ async function apiUpdateStickerMemo(boardId, index, memo) {
         if (sticker) {
             sticker.memo = memo;
             sticker.updated_at = nowISO;
-            localStorage.setItem(`stickers_${boardId}`, JSON.stringify(current));
+            setAppStorage(`stickers_${boardId}`, JSON.stringify(current));
         }
         return true;
     } else {
         try {
             const { error } = await supabaseClient
                 .from("praise_stickers")
-                .update({ 
-                    memo: memo, 
-                    updated_at: nowISO 
+                .update({
+                    memo: memo,
+                    updated_at: nowISO
                 })
                 .eq("board_id", boardId)
                 .eq("sticker_index", index);
@@ -437,10 +626,11 @@ async function apiUpdateStickerMemo(boardId, index, memo) {
 
 // 스티커 떼기
 async function apiRemoveSticker(boardId, index) {
+    if (!isTestProjectBoard(boardId)) return false;
     if (isLocalMode || !supabaseClient) {
         let current = await apiGetStickers(boardId);
         current = current.filter(s => s.sticker_index !== index);
-        localStorage.setItem(`stickers_${boardId}`, JSON.stringify(current));
+        setAppStorage(`stickers_${boardId}`, JSON.stringify(current));
         return true;
     } else {
         try {
@@ -458,14 +648,14 @@ async function apiRemoveSticker(boardId, index) {
     }
 }
 
-// 테마 색상 메타데이터 DB/로컬 저장 (인덱스 999 전용 레코드 활용 - 스키마 호환 100% 보장)
+// 테마 색상 메타데이터 DB/로컬 저장
 async function apiSaveThemeColor(boardId, hex) {
-    if (!hex || !boardId) return;
+    if (!hex || !boardId || !isTestProjectBoard(boardId)) return false;
     hex = hex.toUpperCase();
     const memoStr = `[theme:${hex}]`;
     const nowISO = new Date().toISOString();
 
-    localStorage.setItem(`board_theme_color_${boardId}`, hex);
+    setAppStorage(`board_theme_color_${boardId}`, hex);
 
     if (isLocalMode || !supabaseClient) {
         let current = await apiGetStickers(boardId);
@@ -482,33 +672,26 @@ async function apiSaveThemeColor(boardId, hex) {
                 updated_at: nowISO
             });
         }
-        localStorage.setItem(`stickers_${boardId}`, JSON.stringify(current));
+        setAppStorage(`stickers_${boardId}`, JSON.stringify(current));
         return true;
     } else {
         try {
-            const { data } = await supabaseClient
-                .from("praise_stickers")
-                .select("id")
-                .eq("board_id", boardId)
-                .eq("sticker_index", 999)
-                .maybeSingle();
+            await supabaseClient
+                .from("praise_boards")
+                .update({ theme_color: hex })
+                .eq("id", boardId)
+                .eq("app_namespace", APP_NAMESPACE);
 
-            if (data) {
-                await supabaseClient
-                    .from("praise_stickers")
-                    .update({ memo: memoStr, updated_at: nowISO })
-                    .eq("id", data.id);
-            } else {
-                await supabaseClient
-                    .from("praise_stickers")
-                    .insert({
-                        board_id: boardId,
-                        sticker_index: 999,
-                        memo: memoStr,
-                        created_at: nowISO,
-                        updated_at: nowISO
-                    });
-            }
+            const { error } = await supabaseClient
+                .from("praise_stickers")
+                .upsert({
+                    board_id: boardId,
+                    sticker_index: 999,
+                    sticker_type: 0,
+                    memo: memoStr,
+                    updated_at: nowISO
+                }, { onConflict: "board_id,sticker_index" });
+            if (error) throw error;
             return true;
         } catch (e) {
             console.error("테마 색상 DB 싱크 실패", e);
@@ -790,29 +973,35 @@ function renderStickerPickerGrid() {
 // 5.5 등록된 보드 목록 관리 및 사이드바 렌더링
 // ==========================================
 
-// 모든 스티커판 목록 조회 (서버 및 로컬 - 고양이 칭찬스티커 보드만 반환)
+// 모든 스티커판 목록 조회 (서버 및 로컬 - TEST_BOARD_x 전용 화이트리스트 보드만 반환)
 async function apiGetAllBoards() {
-    if (isLocalMode || !supabaseClient) {
-        // 로컬스토리지 전체 키 순회
+    const collectLocalTestBoards = () => {
         const boards = [];
+        const prefix = `${APP_STORAGE_PREFIX}board_`;
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key.startsWith("board_")) {
+            if (key && key.startsWith(prefix) && !key.startsWith(`${APP_STORAGE_PREFIX}board_pin_`) && !key.startsWith(`${APP_STORAGE_PREFIX}board_theme_color_`) && !key.startsWith(`${APP_STORAGE_PREFIX}board_order`)) {
                 try {
                     const board = JSON.parse(localStorage.getItem(key));
-                    if (board && isCatBoard(board)) {
+                    if (board && isTestProjectBoard(board)) {
                         boards.push(board);
                     }
-                } catch(e){}
+                } catch (e) {}
             }
         }
         boards.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
         return boards;
+    };
+
+    if (isLocalMode || !supabaseClient) {
+        return collectLocalTestBoards();
     } else {
         try {
             const fetchPromise = supabaseClient
                 .from("praise_boards")
                 .select("*")
+                .eq("app_namespace", APP_NAMESPACE)
+                .eq("is_archived", false)
                 .order("created_at", { ascending: true });
 
             const timeoutPromise = new Promise((_, reject) =>
@@ -821,68 +1010,43 @@ async function apiGetAllBoards() {
 
             const { data, error } = await Promise.race([fetchPromise, timeoutPromise]);
             if (error) throw error;
-            return (data || []).filter(b => isCatBoard(b));
+            return (data || []).filter(b => isTestProjectBoard(b));
         } catch (e) {
             console.error("전체 보드 조회 실패", e);
-            const boards = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key.startsWith("board_")) {
-                    try {
-                        const board = JSON.parse(localStorage.getItem(key));
-                        if (board && isCatBoard(board)) {
-                            boards.push(board);
-                        }
-                    } catch(e){}
-                }
-            }
-            boards.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
-            return boards;
+            return collectLocalTestBoards();
         }
     }
 }
 
-// 다음 순차적 보드 코드 생성 (기존 보드 TEST_BOARD -> 두번째 보드는 TEST_BOARD_1, 세번째는 TEST_BOARD_2)
-async function getNextSequentialBoardCode(baseBoardId) {
+// 다음 순차적 보드 코드 생성 (Rule 1: 무조건 TEST_BOARD_1, TEST_BOARD_2, ... 자연수, 0-padding 금지)
+async function getNextSequentialBoardCode() {
     const allBoards = await apiGetAllBoards();
-    let sourceId = baseBoardId || currentBoardId || "TEST_BOARD";
-    if (sourceId === "DEFAULT" || sourceId === "1" || sourceId === "TEST-BOARD") {
-        sourceId = "TEST_BOARD";
-    }
-    
-    let basePrefix = String(sourceId).trim().toUpperCase();
-    basePrefix = basePrefix.replace(/_\d+$/, "").replace(/\d+$/, "");
-    if (basePrefix.endsWith("_")) {
-        basePrefix = basePrefix.slice(0, -1);
-    }
-    if (!basePrefix || basePrefix === "1") basePrefix = "TEST_BOARD";
-
+    const regBoards = getRegisteredBoards();
+    const seen = [...allBoards, ...regBoards];
     let maxNum = 0;
 
-    allBoards.forEach(b => {
+    seen.forEach(b => {
         if (b && b.id) {
             const idStr = String(b.id).trim().toUpperCase();
-            if (idStr.startsWith(basePrefix)) {
-                const match = idStr.match(new RegExp(`^${basePrefix.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}_?(\\d+)$`, "i"));
-                if (match) {
-                    const num = parseInt(match[1], 10);
-                    if (!isNaN(num) && num > maxNum) {
-                        maxNum = num;
-                    }
+            const match = idStr.match(/^TEST_BOARD_([1-9][0-9]*)$/);
+            if (match) {
+                const num = parseInt(match[1], 10);
+                if (!isNaN(num) && num > maxNum) {
+                    maxNum = num;
                 }
             }
         }
     });
 
-    const nextNum = maxNum + 1;
-    return `${basePrefix}_${nextNum}`;
+    return `TEST_BOARD_${maxNum + 1}`;
 }
 
 // 보드 이름 수정 API
 async function apiUpdateBoardTitle(boardId, newTitle) {
+    if (!isTestProjectBoard(boardId)) return false;
     let board = await apiGetBoard(boardId);
     if (!board) return false;
-    
+
     board.title = newTitle;
     const success = await apiCreateBoard(board);
     if (success) {
@@ -894,44 +1058,44 @@ async function apiUpdateBoardTitle(boardId, newTitle) {
 
 // 보드 아이템 정보 수정 모달 오픈 핸들러
 async function openBoardEditModal(board) {
-    // 최신 풀 보드 정보 조회 (목표 개수 및 보상 텍스트 유실 방지)
     let fullBoard = (await apiGetBoard(board.id)) || board;
     editTargetBoard = fullBoard;
-    const hasPermission = localStorage.getItem("is_editor") === "true";
+    const hasPermission = getAppStorage("is_editor") === "true";
 
     if (hasPermission) {
-        // 모든 입력 필드 활성화
         if (editBoardTitle) editBoardTitle.disabled = false;
         if (editBoardTargetCount) editBoardTargetCount.disabled = false;
         if (editBoardReward) editBoardReward.disabled = false;
         if (btnBoardEditSave) btnBoardEditSave.classList.remove("hidden");
     } else {
-        // 읽기 전용으로 비활성화
         if (editBoardTitle) editBoardTitle.disabled = true;
         if (editBoardTargetCount) editBoardTargetCount.disabled = true;
         if (editBoardReward) editBoardReward.disabled = true;
         if (btnBoardEditSave) btnBoardEditSave.classList.add("hidden");
     }
 
-    // 폼 값 세팅
     if (editBoardTitle) editBoardTitle.value = fullBoard.title || "";
     if (editBoardTargetCount) editBoardTargetCount.value = fullBoard.target_count || 30;
     if (editBoardReward) editBoardReward.value = fullBoard.reward_text || "";
 
-    // 팝업 모달창 오픈
     if (modalBoardEdit) {
         modalBoardEdit.classList.remove("hidden");
     }
 }
 
-// 등록된 보드 목록 관리 헬퍼 함수들
+// 등록된 보드 목록 관리 헬퍼 함수들 (test_ 네임스페이스 격리)
 function getRegisteredBoards() {
-    const list = localStorage.getItem("registered_boards");
-    const parsed = list ? JSON.parse(list) : [];
-    return parsed.filter(b => isCatBoard(b));
+    const list = getAppStorage("registered_boards");
+    try {
+        const parsed = list ? JSON.parse(list) : [];
+        return Array.isArray(parsed) ? parsed.filter(b => isTestProjectBoard(b)) : [];
+    } catch (e) {
+        return [];
+    }
 }
 
 function addRegisteredBoard(boardId, title, rewardText) {
+    if (!isTestProjectBoard({ id: boardId, title: title })) return;
     let list = getRegisteredBoards();
     const existingIndex = list.findIndex(b => b.id === boardId);
     if (existingIndex !== -1) {
@@ -942,45 +1106,45 @@ function addRegisteredBoard(boardId, title, rewardText) {
     } else {
         list.push({ id: boardId, title: title, reward_text: rewardText || "" });
     }
-    localStorage.setItem("registered_boards", JSON.stringify(list));
+    setAppStorage("registered_boards", JSON.stringify(list));
 }
 
 function getBoardOrder() {
-    const saved = localStorage.getItem("board_order");
-    return saved ? JSON.parse(saved) : [];
+    const saved = getAppStorage("board_order");
+    try {
+        const parsed = saved ? JSON.parse(saved) : [];
+        return Array.isArray(parsed) ? parsed.filter(id => isTestProjectBoard(id)) : [];
+    } catch (e) {
+        return [];
+    }
 }
 
 function saveBoardOrder(orderedIds) {
-    localStorage.setItem("board_order", JSON.stringify(orderedIds));
-    
-    // registered_boards 내 순서도 동일하게 업데이트
+    const filteredIds = (orderedIds || []).filter(id => isTestProjectBoard(id));
+    setAppStorage("board_order", JSON.stringify(filteredIds));
+
     let list = getRegisteredBoards();
     list.sort((a, b) => {
-        const idxA = orderedIds.indexOf(a.id);
-        const idxB = orderedIds.indexOf(b.id);
+        const idxA = filteredIds.indexOf(a.id);
+        const idxB = filteredIds.indexOf(b.id);
         if (idxA === -1) return 1;
         if (idxB === -1) return -1;
         return idxA - idxB;
     });
-    localStorage.setItem("registered_boards", JSON.stringify(list));
+    setAppStorage("registered_boards", JSON.stringify(list));
 }
 
 function removeRegisteredBoard(boardId) {
     let list = getRegisteredBoards();
     list = list.filter(b => b.id !== boardId);
-    localStorage.setItem("registered_boards", JSON.stringify(list));
-    
-    // board_order에서도 제거
+    setAppStorage("registered_boards", JSON.stringify(list));
+
     const orderList = getBoardOrder().filter(id => id !== boardId);
-    localStorage.setItem("board_order", JSON.stringify(orderList));
-    
+    setAppStorage("board_order", JSON.stringify(orderList));
+
     if (currentBoardId === boardId) {
-        if (list.length > 0) {
-            currentBoardId = list[0].id;
-        } else {
-            currentBoardId = "DEFAULT";
-        }
-        localStorage.setItem("current_board_id", currentBoardId);
+        currentBoardId = list.length > 0 ? list[0].id : "TEST_BOARD_1";
+        setAppStorage("current_board_id", currentBoardId);
     }
 }
 
@@ -1060,7 +1224,7 @@ function createBoardItemDOM(board, isLocal) {
     item.className = `board-item ${isActive ? "active" : ""}`;
     item.dataset.boardId = board.id;
     
-    const hasPermission = localStorage.getItem("is_editor") === "true";
+    const hasPermission = getAppStorage("is_editor") === "true";
 
     // 수정(연필) 아이콘 버튼 HTML (언제나 노출되어 상세 정보 수정 지원)
     const editButtonHtml = `
@@ -1101,8 +1265,8 @@ function createBoardItemDOM(board, isLocal) {
         sidebarOverlay.classList.add("hidden");
         
         currentBoardId = board.id;
-        localStorage.setItem("current_board_id", currentBoardId);
-        isEditorMode = localStorage.getItem("is_editor") === "true";
+        setAppStorage("current_board_id", currentBoardId);
+        isEditorMode = getAppStorage("is_editor") === "true";
         updateRoleUI();
         await refreshApp();
         
@@ -1126,7 +1290,7 @@ function createBoardItemDOM(board, isLocal) {
         startY = e.type.startsWith('touch') ? (e.touches[0] ? e.touches[0].clientY : 0) : e.clientY;
 
         pressTimer = setTimeout(() => {
-            const canEdit = localStorage.getItem("is_editor") === "true";
+            const canEdit = getAppStorage("is_editor") === "true";
             if (!canEdit) {
                 showToast("편집자 권한(남자친구 모드)에서만 스티커판 순서를 변경할 수 있습니다. 🔒");
                 return;
@@ -1294,7 +1458,7 @@ if (stickerBroadcastChannel) {
 // Web Audio API 오디오 챠임 효과음
 let audioContextInstance = null;
 function playNotificationSound() {
-    if (localStorage.getItem("notif_setting_sound") === "false") return;
+    if (getAppStorage("notif_setting_sound") === "false") return;
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
@@ -1347,8 +1511,8 @@ if ('serviceWorker' in navigator) {
 
 // 모바일 푸시 알림 트리거 (개인 알림 설정 연동)
 function triggerMobilePushNotification(title, body) {
-    const pushOn = localStorage.getItem("notif_setting_push") !== "false";
-    const vibrateOn = localStorage.getItem("notif_setting_vibrate") !== "false";
+    const pushOn = getAppStorage("notif_setting_push") !== "false";
+    const vibrateOn = getAppStorage("notif_setting_vibrate") !== "false";
 
     if (!pushOn && !vibrateOn) return;
 
@@ -1575,43 +1739,33 @@ async function refreshApp() {
         // 1. 보드 정보 로드
         let board = await apiGetBoard(currentBoardId);
         if (!board) {
-            // 요청한 currentBoardId가 DB에 없는 경우, 고양이 보드 전체 목록 중 첫 번째 보드로 자동 전환 시도
-            const allCatBoards = await apiGetAllBoards();
-            if (allCatBoards && allCatBoards.length > 0) {
-                board = allCatBoards[0];
+            const allTestBoards = await apiGetAllBoards();
+            if (allTestBoards && allTestBoards.length > 0) {
+                board = allTestBoards[0];
                 currentBoardId = board.id;
-                localStorage.setItem("current_board_id", currentBoardId);
+                setAppStorage("current_board_id", currentBoardId);
             }
         }
         if (!board) {
-            // 보드가 존재하지 않음 -> 초기 설정 화면 노출
             appContent.classList.add("hidden");
             welcomeScreen.classList.remove("hidden");
-            
-            // 접속 화면 카드를 노출하고 생성 화면 카드를 숨김
+
             if (welcomeConnectCard) welcomeConnectCard.classList.remove("hidden");
             if (welcomeCreateCard) welcomeCreateCard.classList.add("hidden");
             if (welcomeInputBoardId) welcomeInputBoardId.value = "";
-            
-            // 설정 폼에 현재 보드 ID 자동 완성 및 테스트값 미리 채우기
-            if (currentBoardId === "DEFAULT" || currentBoardId.startsWith("TEST-")) {
-                setupBoardId.value = currentBoardId === "DEFAULT" ? "TEST-COSMIC-BOARD" : currentBoardId;
-                setupTitle.value = "TEST";
-                setupTargetCount.value = "30";
-                setupReward.value = "맛있는 디저트 데이트! 🍦";
-                setupPin.value = "1234";
-            } else {
-                setupBoardId.value = currentBoardId;
-            }
+
+            const fallbackCode = isTestProjectBoard(currentBoardId) ? currentBoardId : "TEST_BOARD_1";
+            setupBoardId.value = fallbackCode;
+            setupTitle.value = "TEST";
+            setupTargetCount.value = "30";
+            setupReward.value = "맛있는 디저트 데이트! 🍦";
+            setupPin.value = "1234";
             return;
         }
 
         // 보드가 정상적으로 로드된 경우 설정창 숨기고 콘텐츠 노출
         welcomeScreen.classList.add("hidden");
         currentBoard = board;
-        if (board && board.editor_pin) {
-            localStorage.setItem(`board_pin_${board.id}`, board.editor_pin);
-        }
         setupRealtimeSubscription(board.id);
 
         // 로컬 보드 목록 관리 및 갱신
@@ -1623,12 +1777,12 @@ async function refreshApp() {
 
         // 2.5 테마 메타데이터(sticker_index === 999) 감지 및 즉시 적용
         const themeMeta = rawStickers.find(s => s.sticker_index === 999);
-        let activeThemeColor = (currentBoard && currentBoard.theme_color) || localStorage.getItem(`board_theme_color_${currentBoardId}`) || "#EC4899";
+        let activeThemeColor = (currentBoard && currentBoard.theme_color) || getAppStorage(`board_theme_color_${currentBoardId}`) || "#EC4899";
         if (themeMeta && themeMeta.memo) {
             const match = themeMeta.memo.match(/\[theme:(#[0-9A-Fa-f]{6})\]/);
             if (match) {
                 activeThemeColor = match[1];
-                localStorage.setItem(`board_theme_color_${currentBoardId}`, activeThemeColor);
+                setAppStorage(`board_theme_color_${currentBoardId}`, activeThemeColor);
                 if (currentBoard) currentBoard.theme_color = activeThemeColor;
             }
         }
@@ -1691,12 +1845,12 @@ async function refreshApp() {
         }
 
         // 5. 모달 내의 필드 업데이트 (현재 설정 대입)
-        const savedAppTitle = (currentBoard && currentBoard.app_title) || localStorage.getItem(`app_title_${currentBoardId}`) || localStorage.getItem("global_app_title") || "야옹이 칭찬나라 🐾";
+        const savedAppTitle = (currentBoard && currentBoard.app_title) || getAppStorage(`app_title_${currentBoardId}`) || getAppStorage("global_app_title") || "테스트 칭찬판 🧪";
         if (appMainLogo) appMainLogo.textContent = savedAppTitle;
         if (editAppTitle) editAppTitle.value = savedAppTitle;
         if (editReaderName) editReaderName.value = currentBoard.reader_role_name || "여자친구 모드 (조회 전용)";
         if (editEditorName) editEditorName.value = currentBoard.editor_role_name || "남자친구 모드 (부착 가능)";
-        if (editPin) editPin.value = (currentBoard && currentBoard.editor_pin) || localStorage.getItem(`board_pin_${currentBoardId}`) || "1234";
+        if (editPin) editPin.value = "";
 
         // 컨텐츠 표출
         appContent.classList.remove("hidden");
@@ -1857,8 +2011,8 @@ async function handleSlotLongPress(index, isActive) {
 // 7. 역할 모드 토글 (인증 및 로그아웃)
 // ==========================================
 function updateRoleUI() {
-    const globalReaderName = localStorage.getItem("global_reader_role_name");
-    const globalEditorName = localStorage.getItem("global_editor_role_name");
+    const globalReaderName = getAppStorage("global_reader_role_name");
+    const globalEditorName = getAppStorage("global_editor_role_name");
 
     if (isEditorMode) {
         if (btnToggleRole) btnToggleRole.className = "sidebar-role-btn editor-mode";
@@ -1898,24 +2052,48 @@ function showToast(message) {
     }, 2500);
 }
 
-// PIN 번호 확인 처리
-btnPinSubmit.addEventListener("click", () => {
+// PIN 번호 확인 처리 (Supabase 연동 시 해시 검증 RPC + 세션 토큰 발급, 로컬 모드 시 격리 검증)
+btnPinSubmit.addEventListener("click", async () => {
     const pin = inputPin.value.trim();
-    const requiredPin = (currentBoard && currentBoard.editor_pin) || localStorage.getItem(`board_pin_${currentBoardId}`) || "1234";
-
-    if (pin === requiredPin) {
-        isEditorMode = true;
-        localStorage.setItem("is_editor", "true");
-        localStorage.setItem(`board_pin_${currentBoardId}`, pin);
-        inputPin.value = "";
-        pinError.classList.add("hidden");
-        modalPin.classList.add("hidden");
-        updateRoleUI();
-        refreshApp();
-        showToast("편집 권한이 승인되었습니다! 🐾");
-    } else {
+    if (!pin) {
         pinError.classList.remove("hidden");
+        return;
     }
+
+    if (!isLocalMode && supabaseClient) {
+        try {
+            const { data, error } = await supabaseClient.rpc("verify_board_pin", {
+                p_board_id: currentBoardId,
+                p_pin: pin
+            });
+            if (error || !data || data.authenticated === false || !data.editor_token) {
+                pinError.classList.remove("hidden");
+                return;
+            }
+            setEditorSessionToken(currentBoardId, data.editor_token);
+        } catch (e) {
+            pinError.classList.remove("hidden");
+            return;
+        }
+    } else {
+        const requiredPin = getAppStorage(`board_pin_${currentBoardId}`) || "1234";
+        if (pin !== requiredPin) {
+            pinError.classList.remove("hidden");
+            return;
+        }
+    }
+
+    isEditorMode = true;
+    setAppStorage("is_editor", "true");
+    if (isLocalMode) {
+        setAppStorage(`board_pin_${currentBoardId}`, pin);
+    }
+    inputPin.value = "";
+    pinError.classList.add("hidden");
+    modalPin.classList.add("hidden");
+    updateRoleUI();
+    refreshApp();
+    showToast("편집 권한이 승인되었습니다! 🐾");
 });
 
 btnPinCancel.addEventListener("click", () => {
@@ -1928,7 +2106,8 @@ btnPinCancel.addEventListener("click", () => {
 btnToggleRole.addEventListener("click", () => {
     if (isEditorMode) {
         isEditorMode = false;
-        localStorage.removeItem("is_editor"); // 로그아웃 시 전역 인증 승인 기록 삭제
+        removeAppStorage("is_editor");
+        setEditorSessionToken(currentBoardId, null);
         updateRoleUI();
         refreshApp();
         showToast("조회 전용 모드로 복귀했습니다.");
@@ -1951,26 +2130,30 @@ btnShareClose.addEventListener("click", () => {
     modalShare.classList.add("hidden");
 });
 
-// 새로운 칭찬판 생성 (마지막 숫자 + 1 순차적 코드 자동 생성)
+// 새로운 칭찬판 생성 (Rule 1: TEST_BOARD_1 -> TEST_BOARD_2 순차 코드 자동 생성)
 btnCreateBoard.addEventListener("click", async () => {
     const titleVal = inputCreateBoardTitle.value.trim();
-    const finalTitle = titleVal || "야옹이 칭찬판 🐾";
+    const finalTitle = titleVal || "테스트 칭찬판 🧪";
+
+    if (!isTestProjectBoard({ id: "TEST_BOARD_1", title: finalTitle })) {
+        showToast("테스트 앱에서는 운영 보드 전용 키워드를 제목에 사용할 수 없습니다.");
+        return;
+    }
 
     loadingSpinner.classList.remove("hidden");
     modalShare.classList.add("hidden");
 
-    // 순차적 보드 코드 생성 (마지막 숫자 + 1, 예: CAT_BOARD_001 -> CAT_BOARD_002)
     const finalCode = await getNextSequentialBoardCode();
-
-    const activeColor = (currentBoard && currentBoard.theme_color) || localStorage.getItem(`board_theme_color_${currentBoardId}`) || "#EC4899";
-    const activePin = (currentBoard && currentBoard.editor_pin) || localStorage.getItem(`board_pin_${currentBoardId}`) || "1234";
+    const activeColor = (currentBoard && currentBoard.theme_color) || getAppStorage(`board_theme_color_${currentBoardId}`) || "#EC4899";
+    const activePin = getAppStorage(`board_pin_${currentBoardId}`) || "1234";
 
     const newBoard = {
         id: finalCode,
         title: finalTitle,
         target_count: 30,
-        reward_text: "맛있는 츄르 선물하기 🐟",
+        reward_text: "테스트 보상 쿠폰 🎁",
         editor_pin: activePin,
+        theme_color: activeColor,
         reader_role_name: "여자친구 모드 (조회 전용)",
         editor_role_name: "남자친구 모드 (부착 가능)",
         created_at: new Date().toISOString()
@@ -1979,17 +2162,16 @@ btnCreateBoard.addEventListener("click", async () => {
     const success = await apiCreateBoard(newBoard);
     if (success) {
         currentBoardId = finalCode;
-        localStorage.setItem("current_board_id", finalCode);
-        localStorage.setItem(`board_pin_${finalCode}`, activePin);
-        localStorage.setItem(`board_theme_color_${finalCode}`, activeColor);
+        setAppStorage("current_board_id", finalCode);
+        setAppStorage(`board_theme_color_${finalCode}`, activeColor);
         await apiSaveThemeColor(finalCode, activeColor);
-        localStorage.setItem("is_editor", "true");
+        setAppStorage("is_editor", "true");
         inputCreateBoardTitle.value = "";
         isEditorMode = true;
         updateRoleUI();
         await refreshApp();
-        
-        showToast("새 야옹이 칭찬판이 생성되었습니다! 🐾");
+
+        showToast(`새 테스트 칭찬판(${finalCode})이 생성되었습니다!`);
     } else {
         showToast("칭찬판 개설에 실패했습니다.");
         loadingSpinner.classList.add("hidden");
@@ -2006,11 +2188,15 @@ btnSettingsClose.addEventListener("click", () => {
     modalSettings.classList.add("hidden");
 });
 
-// 칭찬판 코드 스위칭
+// 칭찬판 코드 스위칭 (화이트리스트 검증 필수)
 btnSwitchBoard.addEventListener("click", async () => {
-    const code = inputSwitchBoard.value.trim().toUpperCase();
+    const code = normalizeTestBoardCode(inputSwitchBoard.value);
     if (!code) {
         showToast("코드를 입력해 주세요.");
+        return;
+    }
+    if (!isTestProjectBoard(code)) {
+        showToast("타 앱 보드 또는 허용되지 않는 코드 형식입니다. (예: TEST_BOARD_1)");
         return;
     }
 
@@ -2020,9 +2206,9 @@ btnSwitchBoard.addEventListener("click", async () => {
     const board = await apiGetBoard(code);
     if (board) {
         currentBoardId = code;
-        localStorage.setItem("current_board_id", code);
+        setAppStorage("current_board_id", code);
         inputSwitchBoard.value = "";
-        isEditorMode = localStorage.getItem("is_editor") === "true"; // 전역 인증 상태 유지
+        isEditorMode = getAppStorage("is_editor") === "true";
         updateRoleUI();
         await refreshApp();
         showToast(`칭찬판 '${board.title}'을 성공적으로 불러왔습니다!`);
@@ -2046,18 +2232,33 @@ btnSettingsSave.addEventListener("click", async () => {
     const newEditorName = editEditorName.value.trim();
 
     if (newAppTitle) {
-        localStorage.setItem(`app_title_${currentBoardId}`, newAppTitle);
-        localStorage.setItem("global_app_title", newAppTitle);
+        setAppStorage(`app_title_${currentBoardId}`, newAppTitle);
+        setAppStorage("global_app_title", newAppTitle);
         if (appMainLogo) appMainLogo.textContent = newAppTitle;
     }
-    if (newPin) localStorage.setItem(`board_pin_${currentBoardId}`, newPin);
-    if (newReaderName) localStorage.setItem("global_reader_role_name", newReaderName);
-    if (newEditorName) localStorage.setItem("global_editor_role_name", newEditorName);
+    if (newPin) {
+        if (!isLocalMode && supabaseClient) {
+            const currentKnownPin = getAppStorage(`board_pin_${currentBoardId}`) || "1234";
+            try {
+                await supabaseClient.rpc("rotate_board_pin", {
+                    p_board_id: currentBoardId,
+                    p_current_pin: currentKnownPin,
+                    p_new_pin: newPin,
+                    p_editor_token: getEditorSessionToken(currentBoardId)
+                });
+            } catch (e) {
+                console.warn("PIN 교체 RPC 알림:", e);
+            }
+        } else {
+            setAppStorage(`board_pin_${currentBoardId}`, newPin);
+        }
+    }
+    if (newReaderName) setAppStorage("global_reader_role_name", newReaderName);
+    if (newEditorName) setAppStorage("global_editor_role_name", newEditorName);
 
     const updated = {
         ...currentBoard,
-        app_title: newAppTitle || (currentBoard && currentBoard.app_title) || "야옹이 칭찬나라 🐾",
-        editor_pin: newPin || (currentBoard && currentBoard.editor_pin) || "1234",
+        app_title: newAppTitle || (currentBoard && currentBoard.app_title) || "테스트 칭찬판 🧪",
         reader_role_name: newReaderName || (currentBoard && currentBoard.reader_role_name) || "여자친구 모드 (조회 전용)",
         editor_role_name: newEditorName || (currentBoard && currentBoard.editor_role_name) || "남자친구 모드 (부착 가능)"
     };
@@ -2077,7 +2278,7 @@ btnSettingsSave.addEventListener("click", async () => {
 // 칭찬판 정보 수정 저장 처리 (길게 누르기 모달)
 btnBoardEditSave.addEventListener("click", async () => {
     if (!editTargetBoard) return;
-    const hasPermission = localStorage.getItem("is_editor") === "true";
+    const hasPermission = getAppStorage("is_editor") === "true";
     if (!hasPermission) return;
 
     const count = parseInt(editBoardTargetCount.value);
@@ -2139,7 +2340,7 @@ btnDeleteConfirm.addEventListener("click", async () => {
         if (wasActive) {
             sidebar.classList.remove("open");
             sidebarOverlay.classList.add("hidden");
-            isEditorMode = localStorage.getItem("is_editor") === "true";
+            isEditorMode = getAppStorage("is_editor") === "true";
             updateRoleUI();
             const newUrl = `${window.location.origin}${window.location.pathname}?board=${currentBoardId}`;
             window.history.replaceState({ path: newUrl }, "", newUrl);
@@ -2350,7 +2551,7 @@ function applyThemeColor(hex, save = false) {
     if (metaTheme) metaTheme.setAttribute("content", hex);
 
     if (save && currentBoardId) {
-        localStorage.setItem(`board_theme_color_${currentBoardId}`, hex);
+        setAppStorage(`board_theme_color_${currentBoardId}`, hex);
         if (currentBoard) {
             currentBoard.theme_color = hex;
         }
@@ -2388,7 +2589,7 @@ if (btnColorPalette) {
             showToast("테마 색상 변경은 편집자 권한(비밀번호 PIN 인증)이 필요합니다. 🔒");
             return;
         }
-        const savedColor = (currentBoard && currentBoard.theme_color) || localStorage.getItem(`board_theme_color_${currentBoardId}`) || "#EC4899";
+        const savedColor = (currentBoard && currentBoard.theme_color) || getAppStorage(`board_theme_color_${currentBoardId}`) || "#EC4899";
         updatePaletteUI(savedColor);
         modalColorPalette.classList.remove("hidden");
     });
@@ -2584,31 +2785,36 @@ if (btnColorApply) {
 // 9. 앱 초기 구동 및 실시간 데이터 싱크 폴링
 // ==========================================
 document.addEventListener("DOMContentLoaded", () => {
-    // 1. 기존 데모/더미 데이터 로컬스토리지 캐시 정리
-    localStorage.removeItem("board_DEFAULT");
-    localStorage.removeItem("stickers_DEFAULT");
-
-    // [소독 패치] 무효한 데이터 정리 및 유효한 보드 보존
+    // 1. 본 앱 네임스페이스(test_) 전용 등록 목록 자동 정제 (타 앱 캐시 일괄 삭제 루프 절대 금지)
     try {
-        const boards = JSON.parse(localStorage.getItem("registered_boards") || "[]");
-        if (boards.length > 0) {
-            const cleaned = boards.filter(b => b && b.id && typeof b.id === "string");
+        const boards = JSON.parse(getAppStorage("registered_boards") || "[]");
+        if (Array.isArray(boards)) {
+            const cleaned = boards.filter(b => isTestProjectBoard(b));
             if (cleaned.length !== boards.length) {
-                localStorage.setItem("registered_boards", JSON.stringify(cleaned));
+                setAppStorage("registered_boards", JSON.stringify(cleaned));
             }
         }
     } catch (e) {
         console.error("로컬 스토리지 칭찬판 리스트 정리 중 오류:", e);
     }
 
-    // 2. URL 쿼리 파라미터에서 보드 ID가 넘어온 경우 자동 설정
+    // 2. URL 쿼리 파라미터(?board=...) 2중 방어 가드 (Universal Rule 4)
     const urlParams = new URLSearchParams(window.location.search);
     const boardParam = urlParams.get("board");
     if (boardParam) {
-        currentBoardId = boardParam.trim().toUpperCase();
-        localStorage.setItem("current_board_id", currentBoardId);
-        // URL로 진입할 때 전역 인증 상태 복원
-        isEditorMode = localStorage.getItem("is_editor") === "true";
+        const candidateId = boardParam.trim().toUpperCase();
+        if (isTestProjectBoard(candidateId)) {
+            currentBoardId = candidateId;
+            setAppStorage("current_board_id", currentBoardId);
+            isEditorMode = getAppStorage("is_editor") === "true";
+        } else {
+            console.warn(`[Isolation Guard] 허용되지 않는 URL 보드 파라미터(${boardParam}) 차단 및 자동 교정`);
+            const reg = getRegisteredBoards();
+            currentBoardId = reg.length > 0 ? reg[0].id : "TEST_BOARD_1";
+            setAppStorage("current_board_id", currentBoardId);
+            const correctedUrl = `${window.location.origin}${window.location.pathname}?board=${currentBoardId}`;
+            window.history.replaceState({ path: correctedUrl }, "", correctedUrl);
+        }
     }
 
     updateRoleUI();
@@ -2649,16 +2855,16 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // 2. 웰컴 스크린 칭찬판 최초 생성 처리
+    // 2. 웰컴 스크린 칭찬판 최초 생성 처리 (접두사 TEST_BOARD_ 자동 부여 및 화이트리스트 검증)
     btnSetupSubmit.addEventListener("click", async () => {
-        const code = setupBoardId.value.trim().toUpperCase();
+        const code = normalizeTestBoardCode(setupBoardId.value);
         const title = setupTitle.value.trim();
-        const target = parseInt(setupTargetCount.value);
+        const target = parseInt(setupTargetCount.value, 10);
         const reward = setupReward.value.trim();
         const pin = setupPin.value.trim();
 
-        if (!code) {
-            showToast("공유 코드를 입력해 주세요.");
+        if (!code || !isTestProjectBoard({ id: code, title: title })) {
+            showToast("유효한 테스트 보드 코드(예: TEST_BOARD_1)와 제목만 사용할 수 있습니다.");
             return;
         }
         if (!title) {
@@ -2689,16 +2895,16 @@ document.addEventListener("DOMContentLoaded", () => {
         const success = await apiCreateBoard(newBoard);
         if (success) {
             currentBoardId = code;
-            localStorage.setItem("current_board_id", code);
-            localStorage.setItem("is_editor", "true"); // 최초 개설 시 로컬에 자동 전역 로그인 세션 활성화
-            localStorage.setItem("global_editor_pin", pin);
-            // 생성 시에는 자동으로 편집자 모드 승인
+            setAppStorage("current_board_id", code);
+            setAppStorage("is_editor", "true");
+            if (isLocalMode) {
+                setAppStorage("global_editor_pin", pin);
+            }
             isEditorMode = true;
             updateRoleUI();
             await refreshApp();
             showToast("칭찬판이 성공적으로 개설되었습니다! 🚀");
-            
-            // 브라우저 주소창 URL 업데이트
+
             const newUrl = `${window.location.origin}${window.location.pathname}?board=${code}`;
             window.history.replaceState({ path: newUrl }, "", newUrl);
         } else {
@@ -2708,12 +2914,16 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // 3. 웰컴 스크린 접속하기 처리
+    // 3. 웰컴 스크린 접속하기 처리 (화이트리스트 2중 방어)
     if (btnWelcomeConnect) {
         btnWelcomeConnect.addEventListener("click", async () => {
-            const code = welcomeInputBoardId.value.trim().toUpperCase();
+            const code = normalizeTestBoardCode(welcomeInputBoardId.value);
             if (!code) {
                 showToast("공유 코드를 입력해 주세요.");
+                return;
+            }
+            if (!isTestProjectBoard(code)) {
+                showToast("타 앱 보드 또는 허용되지 않는 코드 형식입니다. (예: TEST_BOARD_1)");
                 return;
             }
 
@@ -2721,14 +2931,13 @@ document.addEventListener("DOMContentLoaded", () => {
             const board = await apiGetBoard(code);
             if (board) {
                 currentBoardId = code;
-                localStorage.setItem("current_board_id", code);
+                setAppStorage("current_board_id", code);
                 welcomeInputBoardId.value = "";
-                isEditorMode = localStorage.getItem("is_editor") === "true"; // 전역 인증 상태 유지
+                isEditorMode = getAppStorage("is_editor") === "true";
                 updateRoleUI();
                 await refreshApp();
                 showToast(`칭찬판 '${board.title}'을 성공적으로 불러왔습니다!`);
-                
-                // 브라우저 주소창 URL 업데이트
+
                 const newUrl = `${window.location.origin}${window.location.pathname}?board=${code}`;
                 window.history.replaceState({ path: newUrl }, "", newUrl);
             } else {
@@ -2738,35 +2947,23 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // 4. 웰컴 스크린 새 스티커판 만들기 화면 전환
+    // 4. 웰컴 스크린 새 스티커판 만들기 화면 전환 (Rule 1: TEST_BOARD_1, TEST_BOARD_2)
     if (btnWelcomeShowCreate) {
         btnWelcomeShowCreate.addEventListener("click", async () => {
             loadingSpinner.classList.remove("hidden");
+            try {
+                const finalCode = await getNextSequentialBoardCode();
+                setupBoardId.value = finalCode;
+                setupTitle.value = "TEST";
+                setupTargetCount.value = "30";
+                setupReward.value = "맛있는 디저트 데이트! 🍦";
+                setupPin.value = "1234";
 
-            // 고유한 순차 코드 생성 (예: TEST-BOARD-001)
-            let finalCode = "";
-            let boardNum = 1;
-            while (true) {
-                const numStr = String(boardNum).padStart(3, '0');
-                const tempCode = `TEST-BOARD-${numStr}`;
-                const existing = await apiGetBoard(tempCode);
-                if (!existing) {
-                    finalCode = tempCode;
-                    break;
-                }
-                boardNum++;
+                if (welcomeConnectCard) welcomeConnectCard.classList.add("hidden");
+                if (welcomeCreateCard) welcomeCreateCard.classList.remove("hidden");
+            } finally {
+                loadingSpinner.classList.add("hidden");
             }
-
-            setupBoardId.value = finalCode;
-            setupTitle.value = "TEST";
-            setupTargetCount.value = "30";
-            setupReward.value = "맛있는 디저트 데이트! 🍦";
-            setupPin.value = "1234";
-
-            if (welcomeConnectCard) welcomeConnectCard.classList.add("hidden");
-            if (welcomeCreateCard) welcomeCreateCard.classList.remove("hidden");
-            
-            loadingSpinner.classList.add("hidden");
         });
     }
 
@@ -2790,9 +2987,9 @@ function startAutoSync() {
                 const match = themeMeta.memo.match(/\[theme:(#[0-9A-Fa-f]{6})\]/);
                 if (match) {
                     const remoteColor = match[1];
-                    const localColor = localStorage.getItem(`board_theme_color_${currentBoardId}`);
+                    const localColor = getAppStorage(`board_theme_color_${currentBoardId}`);
                     if (remoteColor !== localColor) {
-                        localStorage.setItem(`board_theme_color_${currentBoardId}`, remoteColor);
+                        setAppStorage(`board_theme_color_${currentBoardId}`, remoteColor);
                         if (currentBoard) currentBoard.theme_color = remoteColor;
                         applyThemeColor(remoteColor, false);
                     }
@@ -2826,10 +3023,10 @@ function startAutoSync() {
     const btnOpenNotifGuide = document.getElementById("btn-open-notif-guide");
 
     function initNotificationSettingsUI() {
-        if (toggleSettingPush) toggleSettingPush.checked = localStorage.getItem("notif_setting_push") !== "false";
-        if (toggleSettingSound) toggleSettingSound.checked = localStorage.getItem("notif_setting_sound") !== "false";
-        if (toggleSettingVibrate) toggleSettingVibrate.checked = localStorage.getItem("notif_setting_vibrate") !== "false";
-        if (toggleSettingToast) toggleSettingToast.checked = localStorage.getItem("notif_setting_toast") !== "false";
+        if (toggleSettingPush) toggleSettingPush.checked = getAppStorage("notif_setting_push") !== "false";
+        if (toggleSettingSound) toggleSettingSound.checked = getAppStorage("notif_setting_sound") !== "false";
+        if (toggleSettingVibrate) toggleSettingVibrate.checked = getAppStorage("notif_setting_vibrate") !== "false";
+        if (toggleSettingToast) toggleSettingToast.checked = getAppStorage("notif_setting_toast") !== "false";
     }
 
     if (tabBtnGeneral && tabBtnNotif) {
@@ -2858,7 +3055,7 @@ function startAutoSync() {
 
     if (toggleSettingPush) {
         toggleSettingPush.addEventListener("change", function() {
-            localStorage.setItem("notif_setting_push", this.checked ? "true" : "false");
+            setAppStorage("notif_setting_push", this.checked ? "true" : "false");
             showToast(this.checked ? "📱 모바일 푸시 알림이 켜졌습니다." : "🔕 모바일 푸시 알림이 꺼졌습니다.");
             if (this.checked) requestNotificationPermission();
         });
@@ -2866,7 +3063,7 @@ function startAutoSync() {
 
     if (toggleSettingSound) {
         toggleSettingSound.addEventListener("change", function() {
-            localStorage.setItem("notif_setting_sound", this.checked ? "true" : "false");
+            setAppStorage("notif_setting_sound", this.checked ? "true" : "false");
             showToast(this.checked ? "🔔 알림 효과음이 켜졌습니다." : "🔇 알림 효과음이 꺼졌습니다.");
             if (this.checked) playNotificationSound();
         });
@@ -2874,7 +3071,7 @@ function startAutoSync() {
 
     if (toggleSettingVibrate) {
         toggleSettingVibrate.addEventListener("change", function() {
-            localStorage.setItem("notif_setting_vibrate", this.checked ? "true" : "false");
+            setAppStorage("notif_setting_vibrate", this.checked ? "true" : "false");
             showToast(this.checked ? "📳 모바일 진동이 켜졌습니다." : "📴 모바일 진동이 꺼졌습니다.");
             if (this.checked && 'vibrate' in navigator) navigator.vibrate([150, 100, 150]);
         });
@@ -2882,7 +3079,7 @@ function startAutoSync() {
 
     if (toggleSettingToast) {
         toggleSettingToast.addEventListener("change", function() {
-            localStorage.setItem("notif_setting_toast", this.checked ? "true" : "false");
+            setAppStorage("notif_setting_toast", this.checked ? "true" : "false");
             showToast(this.checked ? "✨ 화면 팝업 토스트가 켜졌습니다." : "🙈 화면 팝업 토스트가 꺼졌습니다.");
         });
     }

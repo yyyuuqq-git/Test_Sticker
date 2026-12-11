@@ -1,41 +1,17 @@
--- 스티치 칭찬판 테이블 스키마 (Supabase SQL)
-
--- 1. 칭찬 스티커 판 테이블 (praise_boards)
-CREATE TABLE IF NOT EXISTS public.praise_boards (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    target_count INTEGER NOT NULL DEFAULT 30,
-    reward_text TEXT,
-    editor_pin TEXT NOT NULL,
-    reader_role_name TEXT DEFAULT '남자친구 모드 (조회 전용)',
-    editor_role_name TEXT DEFAULT '여자친구 모드 (부착 가능)',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
-);
-
--- 2. 붙여진 스티커 테이블 (praise_stickers)
-CREATE TABLE IF NOT EXISTS public.praise_stickers (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    board_id TEXT REFERENCES public.praise_boards(id) ON DELETE CASCADE NOT NULL,
-    sticker_index INTEGER NOT NULL,
-    memo TEXT, -- 칭찬 메모 내용
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
-    UNIQUE(board_id, sticker_index)
-);
-
--- 기존 praise_boards 테이블에 역할명 커스텀 컬럼 추가가 필요한 경우 실행할 쿼리:
--- ALTER TABLE public.praise_boards ADD COLUMN IF NOT EXISTS reader_role_name TEXT DEFAULT '남자친구 모드 (조회 전용)';
--- ALTER TABLE public.praise_boards ADD COLUMN IF NOT EXISTS editor_role_name TEXT DEFAULT '여자친구 모드 (부착 가능)';
-
--- 기존 테이블에 memo 컬럼 추가가 필요한 경우 실행할 쿼리:
--- ALTER TABLE public.praise_stickers ADD COLUMN IF NOT EXISTS memo TEXT;
-
--- 기존 테이블에 updated_at 컬럼 추가가 필요한 경우 실행할 쿼리:
--- 1단계: 컬럼 추가 (기본값 설정)
--- ALTER TABLE public.praise_stickers ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW());
--- 2단계: 기존 데이터의 수정 일시를 최초 작성 일시로 일치시키기
--- UPDATE public.praise_stickers SET updated_at = created_at WHERE updated_at IS NULL;
--- 3. 기기 간 실시간 푸시 알림 수신을 위한 Supabase Realtime 게시(Publication) 설정
-ALTER PUBLICATION supabase_realtime ADD TABLE public.praise_boards;
-ALTER PUBLICATION supabase_realtime ADD TABLE public.praise_stickers;
-
+-- ============================================================================
+-- [DEPRECATED LEGACY FILE] 칭찬스티커 (Test_Sticker) 초기 단일 SQL 스크립트
+-- ============================================================================
+-- ⚠️ 중요 안내 (IMPORTANT SECURITY NOTICE):
+-- 이 파일(`supabase_setup.sql`)은 과거 프로토타입 시절의 레거시 참고용 파일입니다.
+-- 평문 `editor_pin` 노출 방지, `app_private` 스키마 격리, 해시 기반 세션/일회용 확인 토큰,
+-- 불변 감사 로그(`audit_logs`), 최소 권한 `GRANT` 및 엄격한 `RLS` 정책이 적용된
+-- 정식 버전 관리 마이그레이션은 반드시 아래 경로를 사용하십시오:
+--
+--   supabase/migrations/
+--     1) 20261211095022_extensions_schemas_and_roles.sql
+--     2) 20261211095254_core_praise_sticker_tables.sql
+--     3) 20261211095258_private_security_pin_and_audit.sql
+--     4) 20261211095301_rls_grants_views_and_realtime.sql
+--
+-- 자세한 아키텍처, 보안 모델 및 배포 절차는 `docs/SUPABASE_DATABASE_ARCHITECTURE.md`를 참조하세요.
+-- ============================================================================

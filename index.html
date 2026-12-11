@@ -555,7 +555,9 @@
         </div>
     </div>
 
+    <!-- 런타임 환경 설정 (config.js 미존재 시 자동으로 안전한 오프라인 로컬 모드로 구동) -->
+    <script src="config.js" onerror="console.info('config.js 미설정: 안전한 오프라인 로컬 모드로 구동합니다.')"></script>
     <!-- 커스텀 JS (모바일 기기 브라우저 캐시 방지) -->
-    <script src="app.js?v=3.4.0"></script>
+    <script src="app.js?v=3.5.0-isolated"></script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+{
+  "name": "test-sticker-supabase-foundation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Praise Sticker (Test_Sticker) Supabase PostgreSQL migrations, database tests, and frontend isolation suite",
+  "scripts": {
+    "supabase": "supabase",
+    "test:db": "node --test tests/js/postgres_migrations.test.mjs",
+    "test:frontend": "node --test tests/js/frontend_isolation.test.mjs",
+    "test": "npm run test:db && npm run test:frontend"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.15",
+    "supabase": "3.6.0"
+  }
+}

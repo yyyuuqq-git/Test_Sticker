@@ -1,0 +1,42 @@
+# ==========================================
+# Praise Sticker (Test_Sticker) .gitignore
+# ==========================================
+
+# Environment & runtime secret files (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+config.js
+
+# Local SQLite & temporary test databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-shm
+*.db-wal
+data/*.db
+data/*.sqlite*
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node.js dependencies & logs
+node_modules/
+npm-debug.log*
+
+# Supabase CLI internal runtime directories
+supabase/.branches/
+supabase/.temp/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db

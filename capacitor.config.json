@@ -1,0 +1,27 @@
+{
+  "appId": "com.praisesticker.app",
+  "appName": "칭찬 스티커판",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK"
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_sticker",
+      "iconColor": "#4F46E5"
+    },
+    "StatusBar": {
+      "overlaysWebView": false,
+      "backgroundColor": "#4F46E5",
+      "style": "DARK"
+    }
+  }
+}

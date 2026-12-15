@@ -1,21 +1,29 @@
 {
-  "name": "칭찬스티커 테스트 🧪",
-  "short_name": "스티커테스트",
-  "description": "편집자가 스티커를 붙이면 조회자에게 모바일 푸시 알림을 발송하는 실시간 칭찬판 테스트 프로젝트",
+  "name": "칭찬 스티커판",
+  "short_name": "칭찬스티커",
+  "description": "공유 코드로 연결하고 기본 스티커와 내 커스텀 이미지 스티커를 실시간 동기화하는 칭찬 스티커판",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#FFF5F8",
-  "theme_color": "#EC4899",
+  "background_color": "#F8FAFC",
+  "theme_color": "#4F46E5",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/616/616408.png",
+      "src": "./assets/icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/616/616408.png",
+      "src": "./assets/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

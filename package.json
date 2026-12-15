@@ -1,0 +1,31 @@
+{
+  "name": "praise-sticker-universal-apk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Universal Praise Sticker Android APK (Capacitor 9 + Supabase Realtime/Storage + FCM Background Push)",
+  "scripts": {
+    "build:www": "node scripts/build-www.mjs",
+    "cap:sync": "node scripts/build-www.mjs && cap sync android",
+    "android:open": "cap open android",
+    "test:db": "node --test tests/postgres_stk_migrations.test.mjs",
+    "test:app": "node --test tests/universal_apk_app.test.mjs",
+    "test": "npm run test:db && npm run test:app"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/haptics": "9.0.0",
+    "@capacitor/local-notifications": "9.0.0",
+    "@capacitor/push-notifications": "9.0.2",
+    "@capacitor/status-bar": "9.0.2",
+    "@fontsource/jua": "5.3.1",
+    "@fontsource/nunito": "5.3.1",
+    "@supabase/supabase-js": "2.120.0",
+    "material-icons": "1.13.14"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0",
+    "@electric-sql/pglite": "0.3.15"
+  }
+}

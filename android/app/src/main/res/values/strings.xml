@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">칭찬 스티커판</string>
+    <string name="title_activity_main">칭찬 스티커판</string>
+    <string name="package_name">com.praisesticker.app</string>
+    <string name="custom_url_scheme">com.praisesticker.app</string>
+</resources>

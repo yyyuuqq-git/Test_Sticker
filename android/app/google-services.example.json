@@ -1,0 +1,30 @@
+{
+  "_comment": "TEMPLATE ONLY: Download your real google-services.json from Firebase Console (Android package name: com.praisesticker.app) and save it as android/app/google-services.json (gitignored).",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "replace-with-firebase-project-id",
+    "storage_bucket": "replace-with-firebase-project-id.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.praisesticker.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "REPLACE_WITH_FIREBASE_ANDROID_API_KEY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

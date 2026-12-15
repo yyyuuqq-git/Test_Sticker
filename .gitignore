@@ -1,0 +1,42 @@
+# ==========================================
+# TEST_Stickers Universal Android APK .gitignore
+# ==========================================
+
+# Runtime secret & environment files (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+config.js
+android/app/google-services.json
+!android/app/google-services.example.json
+*.keystore
+*.jks
+keystore.properties
+
+# Local reference repositories & saved browser snapshots (NEVER commit)
+칭찬스티커 (건)/
+칭찬스티커 (고양이)/
+칭찬스티커 (달)/
+칭찬스티커 (채소가게)/
+칭찬스티커 (테스트)/
+칭찬스티커.htm
+칭찬스티커_files/
+audit_test_suite.js
+
+# Capacitor generated web bundle & Android native build outputs
+www/
+node_modules/
+npm-debug.log*
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+apk/
+*.apk
+*.aab
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
